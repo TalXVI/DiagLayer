@@ -1,0 +1,5 @@
+dist/
+package/
+.dotnet-home/
+**/bin/
+**/obj/

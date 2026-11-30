@@ -1,0 +1,89 @@
+root = true
+
+[*.cs]
+# Turn everything off by default and opt into rules below (compiler CS errors still fire)
+dotnet_analyzer_diagnostic.severity = none
+
+# Unity message suppressors count as analyzer rules too, so turn them back on
+dotnet_diagnostic.USP0001.severity = warning
+dotnet_diagnostic.USP0002.severity = warning
+dotnet_diagnostic.USP0003.severity = warning
+dotnet_diagnostic.USP0004.severity = warning
+dotnet_diagnostic.USP0005.severity = warning
+dotnet_diagnostic.USP0006.severity = warning
+dotnet_diagnostic.USP0007.severity = warning
+dotnet_diagnostic.USP0008.severity = warning
+dotnet_diagnostic.USP0009.severity = warning
+dotnet_diagnostic.USP0010.severity = warning
+dotnet_diagnostic.USP0011.severity = warning
+dotnet_diagnostic.USP0012.severity = warning
+dotnet_diagnostic.USP0013.severity = warning
+dotnet_diagnostic.USP0014.severity = warning
+dotnet_diagnostic.USP0015.severity = warning
+dotnet_diagnostic.USP0016.severity = warning
+dotnet_diagnostic.USP0017.severity = warning
+dotnet_diagnostic.USP0018.severity = warning
+dotnet_diagnostic.USP0019.severity = warning
+dotnet_diagnostic.USP0020.severity = warning
+dotnet_diagnostic.USP0021.severity = warning
+dotnet_diagnostic.USP0022.severity = warning
+dotnet_diagnostic.USP0023.severity = warning
+
+dotnet_diagnostic.IDE0059.severity = warning
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0052.severity = warning
+dotnet_diagnostic.IDE0005.severity = warning
+dotnet_diagnostic.IDE0044.severity = warning
+dotnet_diagnostic.IDE0004.severity = warning
+dotnet_diagnostic.IDE0062.severity = warning
+dotnet_diagnostic.IDE0079.severity = warning
+
+# Only use [] when the target type actually matches.
+# Otherwise interfaces get weird compiler-generated collections instead of a real List/array.
+dotnet_style_prefer_collection_expression = when_types_exactly_match
+dotnet_diagnostic.IDE0028.severity = warning
+dotnet_diagnostic.IDE0300.severity = warning
+dotnet_diagnostic.IDE0301.severity = warning
+dotnet_diagnostic.IDE0302.severity = warning
+dotnet_diagnostic.IDE0303.severity = warning
+dotnet_diagnostic.IDE0304.severity = warning
+
+# Only use var when the type is already right there on the rhs
+csharp_style_var_for_built_in_types = false
+csharp_style_var_when_type_is_apparent = true
+csharp_style_var_elsewhere = false
+dotnet_diagnostic.IDE0007.severity = warning
+dotnet_diagnostic.IDE0008.severity = warning
+
+# Modern C# syntax. Leave IDE0270 (?? throw) off because it breaks Unity's == null checks on destroyed objects.
+csharp_style_prefer_not_pattern = true
+dotnet_style_prefer_compound_assignment = true
+csharp_style_prefer_pattern_matching = true
+csharp_style_prefer_null_check_over_type_check = true
+dotnet_diagnostic.IDE0083.severity = warning
+dotnet_diagnostic.IDE0074.severity = warning
+dotnet_diagnostic.IDE0054.severity = warning
+dotnet_diagnostic.IDE0078.severity = warning
+dotnet_diagnostic.IDE0150.severity = warning
+
+# Parens when mixing && and ||
+dotnet_style_parentheses_in_other_binary_operators = always_for_clarity
+dotnet_style_parentheses_in_arithmetic_binary_operators = never_if_unnecessary
+dotnet_style_parentheses_in_relational_binary_operators = never_if_unnecessary
+dotnet_style_parentheses_in_other_operators = never_if_unnecessary
+dotnet_diagnostic.IDE0048.severity = warning
+
+# Unity overrides == for destroyed objects, and ??, ?., and `is null` completely ignore it like idiots
+dotnet_diagnostic.UNT0007.severity = warning
+dotnet_diagnostic.UNT0008.severity = warning
+dotnet_diagnostic.UNT0023.severity = warning
+dotnet_diagnostic.UNT0029.severity = warning
+
+dotnet_diagnostic.CA1806.severity = warning
+dotnet_diagnostic.CA1827.severity = warning
+dotnet_diagnostic.CA1829.severity = warning
+dotnet_diagnostic.CA2242.severity = warning
+
+[src/**.cs]
+# Tests keep state on the instance, only nag about static methods in src
+dotnet_diagnostic.CA1822.severity = warning

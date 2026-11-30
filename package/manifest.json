@@ -1,0 +1,9 @@
+{
+  "name": "DiagLayer",
+  "version_number": "0.1.0",
+  "website_url": "https://github.com/TalXVI/DiagLayer",
+  "description": "Read-only diagnostics, world probes, event logs, and player report collection for modded Valheim servers and clients.",
+  "dependencies": [
+    "denikson-BepInExPack_Valheim-5.4.2351"
+  ]
+}
