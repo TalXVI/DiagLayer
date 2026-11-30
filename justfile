@@ -22,6 +22,10 @@ retest:
 package:
     {{python}} -B scripts/package.py
 
+# Test pushed main commit and cut a GitHub release
+release:
+    {{python}} -B scripts/release.py
+
 # Run dotnet format + CSharpier
 format:
     {{python}} -B scripts/format.py --write
