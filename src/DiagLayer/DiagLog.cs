@@ -56,6 +56,7 @@ namespace DiagLayer
 
     internal static class KnownMods
     {
+        internal const string CrossModCompat = "CrossModCompat";
         internal const string DeepNorthCompat = "DeepNorthCompat";
         internal const string MultiUserChest = "com.maxsch.valheim.MultiUserChest";
         internal const string QuickStack = "goldenrevolver.quick_stack_store";

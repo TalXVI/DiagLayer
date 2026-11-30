@@ -8,7 +8,7 @@ It is read-only and does not change anything about how the game plays.
 
 - **Read-only.** DiagLayer does not change gameplay, items, terrain, or how any other mod works. It only watches and logs.
 - **Nothing is sent on its own.** Your client never uploads anything in the background. A report is only sent to the server when you type one of the chat commands below.
-- **Works with or without other mods.** You only need BepInExPack_Valheim. If you also have DeepNorthCompat installed, DiagLayer will log its chest-sync and crafting events too, otherwise it just skips them.
+- **Works with or without other mods.** You only need BepInExPack_Valheim. If you also have CrossModCompat installed, DiagLayer will log its chest-sync and crafting events too, otherwise it just skips them.
 - **Windows and Linux.** Supports Windows clients and dedicated servers running either Windows or Linux.
 
 ## What it records

@@ -80,6 +80,7 @@ namespace DiagLayer
         private static readonly string[] Relevant =
         [
             Plugin.Guid,
+            KnownMods.CrossModCompat,
             KnownMods.DeepNorthCompat,
             KnownMods.MultiUserChest,
             KnownMods.QuickStack,
@@ -171,7 +172,7 @@ namespace DiagLayer
             if (ChestDiagnostics.Recording)
                 return;
 
-            bool own = source is Plugin.Guid or KnownMods.DeepNorthCompat;
+            bool own = source is Plugin.Guid or KnownMods.CrossModCompat or KnownMods.DeepNorthCompat;
             bool error = IsError(level, text);
             if (!own && !error)
                 return;

@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
+using BepInEx;
+using BepInEx.Bootstrap;
 using DiagLayer;
 using HarmonyLib;
 using NUnit.Framework;
@@ -144,7 +146,7 @@ public sealed class CompatBridgeTests
     }
 
     [Test]
-    public void WorksWithoutDeepNorthCompat()
+    public void WorksWithoutCompatMod()
     {
         Assert.That(!CompatBridge.Attached, "detached by default");
         Assert.That(
@@ -275,30 +277,97 @@ public sealed class CompatBridgeTests
     }
 
     [Test]
-    public void AttachesToRealDeepNorthCompatAssemblyWhenPresent()
-    {
-        string? dll = FindDeepNorthCompatDll();
-        if (dll == null)
-            Assert.Ignore("DeepNorthCompat.dll not built alongside DiagLayer.");
+    public void AttachesToRealCrossModCompatAssemblyWhenPresent() => AttachesToRealAssembly("CrossModCompat");
 
-        var assembly = Assembly.LoadFrom(dll!);
-        Type? eventsType = assembly.GetType("DeepNorthCompat.CompatEvents", throwOnError: false);
-        Assert.That(eventsType != null, "CompatEvents type exists in DeepNorthCompat.dll");
+    [Test]
+    public void AttachesToRealDeepNorthCompatAssemblyWhenPresent() => AttachesToRealAssembly("DeepNorthCompat");
+
+    [Test]
+    public void AttachPrefersCrossModCompatOverDeepNorthCompat()
+    {
+        Assembly cross = LoadCompat("CrossModCompat");
+        Assembly deep = LoadCompat("DeepNorthCompat");
+        var infos = new List<string>();
+        using var logs = LogScope.Capture(info: infos.Add);
+        try
+        {
+            Install("DeepNorthCompat", deep);
+            Install("CrossModCompat", cross);
+            CompatBridge.Attach();
+            Assert.That(
+                CompatBridge.Attached && infos.Contains("DiagLayer: attached to CrossModCompat.CompatEvents."),
+                "attached to CrossModCompat when both are installed"
+            );
+        }
+        finally
+        {
+            CompatBridge.Detach();
+            Chainloader.PluginInfos.Remove("CrossModCompat");
+            Chainloader.PluginInfos.Remove("DeepNorthCompat");
+        }
+    }
+
+    [Test]
+    public void AttachFallsBackToDeepNorthCompat()
+    {
+        Assembly deep = LoadCompat("DeepNorthCompat");
+        var infos = new List<string>();
+        using var logs = LogScope.Capture(info: infos.Add);
+        try
+        {
+            Install("DeepNorthCompat", deep);
+            CompatBridge.Attach();
+            Assert.That(
+                CompatBridge.Attached && infos.Contains("DiagLayer: attached to DeepNorthCompat.CompatEvents."),
+                "attached to DeepNorthCompat when CrossModCompat is missing"
+            );
+        }
+        finally
+        {
+            CompatBridge.Detach();
+            Chainloader.PluginInfos.Remove("DeepNorthCompat");
+        }
+    }
+
+    private static void AttachesToRealAssembly(string mod)
+    {
+        Type? eventsType = LoadCompat(mod).GetType(mod + ".CompatEvents", throwOnError: false);
+        Assert.That(eventsType != null, "CompatEvents type exists in " + mod + ".dll");
 
         CompatBridge.Attach(eventsType!);
         try
         {
-            Assert.That(CompatBridge.Attached, "attached to real DeepNorthCompat.CompatEvents");
+            Assert.That(CompatBridge.Attached, "attached to real " + mod + ".CompatEvents");
         }
         finally
         {
             CompatBridge.Detach();
         }
 
-        Assert.That(!CompatBridge.Attached, "detached from real DeepNorthCompat.CompatEvents");
+        Assert.That(!CompatBridge.Attached, "detached from real " + mod + ".CompatEvents");
     }
 
-    private static string? FindDeepNorthCompatDll()
+    // Registers the real plugin type the way BepInEx would, without running Awake
+    private static void Install(string mod, Assembly assembly)
+    {
+        var plugin = (BaseUnityPlugin)
+            FormatterServices.GetUninitializedObject(assembly.GetType(mod + ".Plugin", true)!);
+        AccessTools.Field(typeof(UnityEngine.Object), "m_CachedPtr").SetValue(plugin, new IntPtr(++id));
+        var info = (PluginInfo)FormatterServices.GetUninitializedObject(typeof(PluginInfo));
+        AccessTools.Property(typeof(PluginInfo), nameof(PluginInfo.Instance)).SetValue(info, plugin);
+        Chainloader.PluginInfos[mod] = info;
+    }
+
+    private static Assembly LoadCompat(string mod)
+    {
+        string? dll = FindCompatDll(mod);
+        if (dll == null)
+            Assert.Ignore(mod + ".dll not built alongside DiagLayer.");
+
+        return Assembly.LoadFrom(dll!);
+    }
+
+    private static string? FindCompatDll(string mod)
     {
         for (
             DirectoryInfo? directory = new FileInfo(typeof(CompatBridgeTests).Assembly.Location).Directory;
@@ -306,16 +375,7 @@ public sealed class CompatBridgeTests
             directory = directory.Parent
         )
         {
-            string sibling = Path.Combine(
-                directory.FullName,
-                "DeepNorthCompat",
-                "src",
-                "DeepNorthCompat",
-                "bin",
-                "Release",
-                "net48",
-                "DeepNorthCompat.dll"
-            );
+            string sibling = Path.Combine(directory.FullName, mod, "src", mod, "bin", "Release", "net48", mod + ".dll");
             if (File.Exists(sibling))
                 return sibling;
         }

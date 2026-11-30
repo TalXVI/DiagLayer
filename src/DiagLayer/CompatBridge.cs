@@ -19,7 +19,7 @@ using OperationCallback = System.Func<
 
 namespace DiagLayer
 {
-    // Hooks DeepNorthCompat's CompatEvents if it's installed. All optional.
+    // Hooks CrossModCompat's (or the older DeepNorthCompat's) CompatEvents if it's installed. All optional.
     internal static class CompatBridge
     {
         private static readonly Action<string, Container?, string, int, string> onEventHandler = HandleEvent;
@@ -49,24 +49,22 @@ namespace DiagLayer
             if (registration != null)
                 return;
 
-            if (
-                !Chainloader.PluginInfos.TryGetValue(KnownMods.DeepNorthCompat, out BepInEx.PluginInfo? info)
-                || info.Instance == null
-            )
+            // CrossModCompat first, DeepNorthCompat is the old name for it
+            foreach (string mod in new[] { KnownMods.CrossModCompat, KnownMods.DeepNorthCompat })
             {
+                if (!Chainloader.PluginInfos.TryGetValue(mod, out BepInEx.PluginInfo? info) || info.Instance == null)
+                    continue;
+
+                Type? events = info.Instance.GetType().Assembly.GetType(mod + ".CompatEvents", throwOnError: false);
+                if (events == null)
+                {
+                    DiagLog.Info("DiagLayer: " + mod + " has no CompatEvents; skipping " + mod + " events.");
+                    return;
+                }
+
+                Attach(events);
                 return;
             }
-
-            Type? events = info
-                .Instance.GetType()
-                .Assembly.GetType("DeepNorthCompat.CompatEvents", throwOnError: false);
-            if (events == null)
-            {
-                DiagLog.Info("DiagLayer: DeepNorthCompat has no CompatEvents; skipping DeepNorthCompat events.");
-                return;
-            }
-
-            Attach(events);
         }
 
         internal static void Attach(Type eventsType)
@@ -75,6 +73,8 @@ namespace DiagLayer
                 return;
 
             Detach();
+            string type = eventsType.FullName;
+            string mod = eventsType.Assembly.GetName().Name;
 
             try
             {
@@ -94,9 +94,7 @@ namespace DiagLayer
 
                 if (register == null || !typeof(IDisposable).IsAssignableFrom(register.ReturnType))
                 {
-                    DiagLog.Warning(
-                        "DiagLayer: DeepNorthCompat.CompatEvents signature did not match; skipping DeepNorthCompat events."
-                    );
+                    DiagLog.Warning("DiagLayer: " + type + " signature did not match; skipping " + mod + " events.");
                     return;
                 }
 
@@ -105,9 +103,7 @@ namespace DiagLayer
                     is not IDisposable handle
                 )
                 {
-                    DiagLog.Warning(
-                        "DiagLayer: DeepNorthCompat.CompatEvents already has an observer; skipping DeepNorthCompat events."
-                    );
+                    DiagLog.Warning("DiagLayer: " + type + " already has an observer; skipping " + mod + " events.");
                     return;
                 }
 
@@ -117,15 +113,12 @@ namespace DiagLayer
                 chestSettingsSummaryProperty = eventsType.GetProperty("ChestSettingsSummary", flags);
                 isIdleSettledProperty = eventsType.GetProperty("IsIdleSettled", flags);
                 idleSyncStatsProperty = eventsType.GetProperty("IdleSyncStats", flags);
-                DiagLog.Info("DiagLayer: attached to DeepNorthCompat.CompatEvents.");
+                DiagLog.Info("DiagLayer: attached to " + type + ".");
             }
             catch (Exception error)
             {
                 Detach();
-                DiagLog.Warning(
-                    "DiagLayer: could not attach to DeepNorthCompat.CompatEvents; skipping DeepNorthCompat events. "
-                        + error
-                );
+                DiagLog.Warning("DiagLayer: could not attach to " + type + "; skipping " + mod + " events. " + error);
             }
         }
 
