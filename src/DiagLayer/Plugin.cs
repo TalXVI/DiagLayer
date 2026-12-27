@@ -3,13 +3,13 @@ using BepInEx;
 
 namespace DiagLayer
 {
-    [BepInPlugin(Guid, "DiagLayer", "0.1.0")]
+    [BepInPlugin(Guid, "DiagLayer", "0.2.0")]
     [BepInDependency(KnownMods.CrossModCompat, BepInDependency.DependencyFlags.SoftDependency)]
-    [BepInDependency(KnownMods.DeepNorthCompat, BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "DiagLayer";
         internal const string DefaultDiagnosticsFolder = "DiagLayer";
+        internal static string Version => typeof(Plugin).Assembly.GetName().Version.ToString(3);
         internal static Plugin? Instance;
 
         private void Awake()
@@ -46,7 +46,7 @@ namespace DiagLayer
                     "Server report access",
                     DiagnosticReport.Access.Admins,
                     "Servers only. Who may fetch the server's report with /dl_report: "
-                        + "Nobody, Admins (adminlist.txt) or Everyone."
+                        + "Nobody, Admins (adminlist.txt) or Everyone. Restart after changing."
                 )
                 .Value;
 
@@ -98,7 +98,6 @@ namespace DiagLayer
                 return;
 
             DiagnosticsPatch.Verify();
-            CompatBridge.Attach();
             DiagnosticReport.Prewarm();
         }
 
@@ -110,10 +109,8 @@ namespace DiagLayer
             DiagnosticsPatch.Reset();
             ContainerTracker.Reset();
             DiagnosticReport.StopListening();
+            DiagnosticReport.Unregister();
             ChestDiagnostics.Disable();
-
-            if (ReferenceEquals(Instance, this))
-                Instance = null;
         }
     }
 }

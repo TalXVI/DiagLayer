@@ -2,26 +2,21 @@
     <PropertyGroup>
         <LangVersion>latest</LangVersion>
         <Nullable>enable</Nullable>
-        <Deterministic>true</Deterministic>
-        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
         <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
-        <EnableSourceLink>false</EnableSourceLink>
         <PathMap>$(MSBuildThisFileDirectory)=/_/DiagLayer/</PathMap>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-        <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
-        <TargetFrameworkRootPath Condition="'$(TargetFrameworkRootPath)' == ''"
-            >$(UserProfile)\.nuget\packages\microsoft.netframework.referenceassemblies.net48\1.0.3\build\</TargetFrameworkRootPath>
         <ProfilePath Condition="'$(ProfilePath)' == '' and '$(PROFILE_PATH)' != ''"
             >$(PROFILE_PATH)</ProfilePath>
         <ValheimPath Condition="'$(ValheimPath)' == '' and '$(VALHEIM_PATH)' != ''"
             >$(VALHEIM_PATH)</ValheimPath>
     </PropertyGroup>
     <PropertyGroup Condition="Exists('$(MSBuildThisFileDirectory).env.local')">
-        <!-- Pull paths from .env.local if they weren't passed in via env or -p: -->
+        <!-- Pull paths from .env.local if they weren't passed in via env or -p:, same rules as scripts/tooling.py.
+             Don't use \s in here, it matches line breaks and a blank value would swallow the next line. -->
         <ProfilePath Condition="'$(ProfilePath)' == ''"
-            >$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory).env.local')), '(?m)^\s*PROFILE_PATH\s*=\s*["\x27]?([^"\x27\r\n]+?)["\x27]?\s*$').Groups[1].Value.Trim())</ProfilePath>
+            >$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory).env.local')), '(?m)^[ \t]*PROFILE_PATH[ \t]*=[ \t]*(["\x27]?)(.*?)\1[ \t\r]*$').Groups[2].Value)</ProfilePath>
         <ValheimPath Condition="'$(ValheimPath)' == ''"
-            >$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory).env.local')), '(?m)^\s*VALHEIM_PATH\s*=\s*["\x27]?([^"\x27\r\n]+?)["\x27]?\s*$').Groups[1].Value.Trim())</ValheimPath>
+            >$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory).env.local')), '(?m)^[ \t]*VALHEIM_PATH[ \t]*=[ \t]*(["\x27]?)(.*?)\1[ \t\r]*$').Groups[2].Value)</ValheimPath>
     </PropertyGroup>
     <PropertyGroup>
         <ValheimPath Condition="'$(ValheimPath)' == ''"
@@ -35,6 +30,38 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="10.0.403" PrivateAssets="all" />
         <PackageReference Include="Microsoft.Unity.Analyzers" Version="1.28.0" PrivateAssets="all" />
+        <Reference Include="BepInEx">
+            <HintPath>$(ProfilePath)\BepInEx\core\BepInEx.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="0Harmony">
+            <HintPath>$(ProfilePath)\BepInEx\core\0Harmony.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="assembly_valheim">
+            <HintPath>$(ValheimManaged)\assembly_valheim.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="assembly_utils">
+            <HintPath>$(ValheimManaged)\assembly_utils.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="UnityEngine">
+            <HintPath>$(ValheimManaged)\UnityEngine.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="UnityEngine.CoreModule">
+            <HintPath>$(ValheimManaged)\UnityEngine.CoreModule.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="UnityEngine.PhysicsModule">
+            <HintPath>$(ValheimManaged)\UnityEngine.PhysicsModule.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="UnityEngine.IMGUIModule">
+            <HintPath>$(ValheimManaged)\UnityEngine.IMGUIModule.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
     </ItemGroup>
     <Target Name="CheckProfilePath" BeforeTargets="BeforeBuild" Condition="'$(ProfilePath)' == ''">
         <Error Text="Set PROFILE_PATH in your environment or .env.local (or pass -p:ProfilePath=...) to your local BepInEx profile directory." />

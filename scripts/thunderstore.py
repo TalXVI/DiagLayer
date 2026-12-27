@@ -10,7 +10,6 @@ from tooling import ROOT, require
 
 PACKAGE = ROOT / "package"
 VERSION = re.compile(r"\d+\.\d+\.\d+")
-DEPENDENCY = re.compile(r"[A-Za-z0-9_]+-[A-Za-z0-9_]+-\d+\.\d+\.\d+")
 
 
 def check_sources(manifest):
@@ -25,10 +24,6 @@ def check_sources(manifest):
     require(VERSION.fullmatch(version), "version_number must be Major.Minor.Patch without a suffix")
     require(isinstance(manifest["website_url"], str), "website_url must be a string, even if empty")
     require(
-        all(isinstance(entry, str) and DEPENDENCY.fullmatch(entry) for entry in manifest["dependencies"]),
-        "Dependencies must look like Team-Package-1.2.3",
-    )
-    require(
         manifest["dependencies"] == ["denikson-BepInExPack_Valheim-5.4.2351"],
         "Package dependencies changed",
     )
@@ -36,10 +31,7 @@ def check_sources(manifest):
     png = (PACKAGE / "icon.png").read_bytes()
     require(png[:8] == b"\x89PNG\r\n\x1a\n" and png[16:24] == b"\0\0\x01\0\0\0\x01\0", "Icon is not a 256x256 PNG")
 
-    try:
-        (ROOT / "README.md").read_bytes().decode("utf-8")
-    except UnicodeDecodeError:
-        require(False, "README.md must be UTF-8")
+    (ROOT / "README.md").read_text(encoding="utf-8")  # Blows up here if someone saved it as ANSI
 
     # Make sure csproj, Plugin.cs, and CHANGELOG all match manifest.json before we lock in a version
     project = (ROOT / "src/DiagLayer/DiagLayer.csproj").read_text(encoding="utf-8")
@@ -48,6 +40,15 @@ def check_sources(manifest):
     plugin = (ROOT / "src/DiagLayer/Plugin.cs").read_text(encoding="utf-8")
     require(f'"DiagLayer", "{version}")]' in plugin, f"Plugin.cs BepInPlugin version is not {version}")
 
+    release_notes(version)
+
+
+def release_notes(version):
+    """Return the text of the newest changelog section, which has to be the one for this version."""
     changelog = (PACKAGE / "CHANGELOG.md").read_text(encoding="utf-8")
-    latest = re.search(r"^## (\S+)", changelog, re.MULTILINE)
+    latest = re.search(r"^## (\S+)[^\n]*(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
     require(latest and latest.group(1) == version, f"CHANGELOG.md does not start with a ## {version} section")
+
+    notes = latest.group(2).strip()
+    require(notes, f"The ## {version} section in CHANGELOG.md is empty")
+    return notes

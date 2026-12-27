@@ -13,7 +13,6 @@ namespace DiagLayer
         private const string Owner = "DiagLayer.Diagnostics";
         private static readonly Harmony harmony = new Harmony(Owner);
         private static readonly List<(MethodBase Target, MethodInfo Hook)> hooks = [];
-        private static readonly HashSet<MethodBase> targets = [];
         private static readonly HashSet<MethodBase> built = [];
         private static readonly MethodInfo builtMarker = AccessTools.DeclaredMethod(
             typeof(DiagnosticsPatch),
@@ -25,22 +24,17 @@ namespace DiagLayer
 
         private static readonly Dictionary<ZDOID, string> contents = [];
 
+        // The chest this player has open right now
+        private static ZDOID viewed = ZDOID.None;
+
         // Inventory.Load fires Inventory.Changed, track it so we don't double-log
-        [ThreadStatic]
         private static Container? loading;
 
         private static bool installed;
-        private static bool verified;
         internal static bool Enabled { get; private set; }
 
         internal static void Install()
         {
-            if (installed)
-                return;
-
-            if (!ChestDiagnostics.Enabled)
-                return;
-
             try
             {
                 Postfix(Method(typeof(Container), "Awake", typeof(void)), nameof(TrackContainer), Priority.Last);
@@ -69,6 +63,7 @@ namespace DiagLayer
                 Postfix(Method(typeof(Player), "OnSpawned", typeof(void), typeof(bool)), nameof(Spawned));
                 Prefix(Method(typeof(ZNet), "Disconnect", typeof(void), typeof(ZNetPeer)), nameof(Disconnecting));
                 Prefix(Method(typeof(ZNet), "Shutdown", typeof(void), typeof(bool)), nameof(ShuttingDown));
+                Postfix(Method(typeof(ZNet), "OnNewConnection", typeof(void), typeof(ZNetPeer)), nameof(Connected));
                 Postfix(Method(typeof(ZRoutedRpc), "AddPeer", typeof(void), typeof(ZNetPeer)), nameof(PeerAdded));
                 installed = true;
             }
@@ -80,7 +75,7 @@ namespace DiagLayer
 
         internal static void Verify()
         {
-            if (verified || !installed)
+            if (Enabled || !installed)
                 return;
 
             foreach ((MethodBase target, MethodInfo hook) in hooks)
@@ -100,10 +95,7 @@ namespace DiagLayer
                     Rollback($"expected one {Owner} hook {hook.Name} on {target.DeclaringType?.Name}.{target.Name}.");
                     return;
                 }
-            }
 
-            foreach (MethodBase target in targets)
-            {
                 if (!built.Contains(target))
                 {
                     Rollback($"target {target.DeclaringType?.Name}.{target.Name} was not rebuilt after patching.");
@@ -111,7 +103,6 @@ namespace DiagLayer
                 }
             }
 
-            verified = true;
             Enabled = true;
             DiagLog.Info(
                 "DiagLayer: APPLIED; chest, crafting, network and error events are recorded, and /dl_mark and "
@@ -121,13 +112,7 @@ namespace DiagLayer
 
         private static void Rollback(string reason)
         {
-            harmony.UnpatchSelf();
-            hooks.Clear();
-            targets.Clear();
-            built.Clear();
-            installed = false;
-            verified = false;
-            Enabled = false;
+            Reset();
             DiagLog.Error("DiagLayer: NOT APPLIED; " + reason);
         }
 
@@ -158,36 +143,29 @@ namespace DiagLayer
         private static HarmonyMethod? TrackTarget(MethodInfo target)
         {
             built.Remove(target);
-            if (!targets.Add(target))
+            if (hooks.Any(entry => entry.Target == target))
                 return null;
 
             hooks.Add((target, builtMarker));
             return new HarmonyMethod(builtMarker);
         }
 
-        private static void Prefix(MethodInfo target, string hookName, int priority = Priority.Normal)
+        private static HarmonyMethod Hook(MethodInfo target, string hookName, int priority = Priority.Normal)
         {
             MethodInfo hook = AccessTools.DeclaredMethod(typeof(DiagnosticsPatch), hookName);
-            HarmonyMethod? manipulator = TrackTarget(target);
             hooks.Add((target, hook));
-            harmony.Patch(target, prefix: new HarmonyMethod(hook) { priority = priority }, ilmanipulator: manipulator);
+            return new HarmonyMethod(hook) { priority = priority };
         }
 
-        private static void Postfix(MethodInfo target, string hookName, int priority = Priority.Normal)
-        {
-            MethodInfo hook = AccessTools.DeclaredMethod(typeof(DiagnosticsPatch), hookName);
-            HarmonyMethod? manipulator = TrackTarget(target);
-            hooks.Add((target, hook));
-            harmony.Patch(target, postfix: new HarmonyMethod(hook) { priority = priority }, ilmanipulator: manipulator);
-        }
+        // TrackTarget goes first, it checks whether hooks already has this target
+        private static void Prefix(MethodInfo target, string hookName, int priority = Priority.Normal) =>
+            harmony.Patch(target, ilmanipulator: TrackTarget(target), prefix: Hook(target, hookName, priority));
 
-        private static void Finalizer(MethodInfo target, string hookName)
-        {
-            MethodInfo hook = AccessTools.DeclaredMethod(typeof(DiagnosticsPatch), hookName);
-            HarmonyMethod? manipulator = TrackTarget(target);
-            hooks.Add((target, hook));
-            harmony.Patch(target, finalizer: new HarmonyMethod(hook), ilmanipulator: manipulator);
-        }
+        private static void Postfix(MethodInfo target, string hookName, int priority = Priority.Normal) =>
+            harmony.Patch(target, ilmanipulator: TrackTarget(target), postfix: Hook(target, hookName, priority));
+
+        private static void Finalizer(MethodInfo target, string hookName) =>
+            harmony.Patch(target, ilmanipulator: TrackTarget(target), finalizer: Hook(target, hookName));
 
         private static void TrackContainer(Container __instance) => ContainerTracker.Track(__instance);
 
@@ -195,16 +173,22 @@ namespace DiagLayer
 
         private static void ResetContainers() => ContainerTracker.Reset();
 
-        // MUC spams SetInUse(true) EVERY SINGLE FRAME while a chest is open. Only log when it actually changes.
+        // The inventory screen calls SetInUse(true) EVERY SINGLE FRAME while a chest is open. With MUC that includes
+        // chests you don't own, and the game never flips IsInUse for those, so remember which one is open ourselves.
         private static void Use(Container __instance, bool __0)
         {
             try
             {
-                if (__0 && __instance.IsInUse())
+                ZDO? zdo = ContainerTracker.LiveZdo(__instance);
+                if (zdo == null || (__0 && viewed == zdo.m_uid))
                     return;
 
-                if (ContainerTracker.LiveZdo(__instance) != null)
-                    ChestDiagnostics.Record(__0 ? "open-use" : "close-use", __instance);
+                if (__0)
+                    viewed = zdo.m_uid;
+                else if (viewed == zdo.m_uid)
+                    viewed = ZDOID.None;
+
+                ChestDiagnostics.Record(__0 ? "open-use" : "close-use", __instance);
             }
             catch (Exception error)
             {
@@ -268,16 +252,16 @@ namespace DiagLayer
 
         private static void Contents(Container chest, string kind)
         {
-            ZDOID? id = ContainerTracker.IdOf(chest);
-            if (id == null || ContainerTracker.LiveZdo(chest) == null)
+            ZDO? zdo = ContainerTracker.LiveZdo(chest);
+            if (zdo == null)
                 return;
 
             string items = ChestDiagnostics.Items(chest.GetInventory());
-            if (contents.TryGetValue(id.Value, out string previous) && previous == items)
+            if (contents.TryGetValue(zdo.m_uid, out string previous) && previous == items)
                 return;
 
-            contents[id.Value] = items;
-            ChestDiagnostics.RecordContents(kind, chest, items);
+            contents[zdo.m_uid] = items;
+            ChestDiagnostics.Record(kind, chest, items: items);
         }
 
         private static void Loading(Container __instance, out Container? __state)
@@ -286,12 +270,8 @@ namespace DiagLayer
             loading = __instance;
         }
 
-        // Don't throw from a finalizer or it swallows the real exception
-        private static Exception? LoadEnded(Exception? __exception, Container? __state)
-        {
-            loading = __state;
-            return __exception;
-        }
+        // Keep this void. If a finalizer returns the exception, Harmony throws it again and its stack trace is gone.
+        private static void LoadEnded(Container? __state) => loading = __state;
 
         private static void Loaded(Container __instance, bool __result)
         {
@@ -324,7 +304,7 @@ namespace DiagLayer
                     __instance,
                     "a peer saved a chest it does not own",
                     Severity.Problem,
-                    "stack: " + ChestDiagnostics.Stack(1, 14)
+                    "stack: " + ChestDiagnostics.Stack(14)
                 );
             }
             catch (Exception error)
@@ -333,17 +313,8 @@ namespace DiagLayer
             }
         }
 
-        private static void Saved(Container __instance)
-        {
-            try
-            {
-                Contents(__instance, "inventory-saved");
-            }
-            catch (Exception error)
-            {
-                ChestDiagnostics.Fault("Save", error);
-            }
-        }
+        private static void Saved(Container __instance) =>
+            ChestDiagnostics.Guarded("Save", () => Contents(__instance, "inventory-saved"));
 
         private static void InventoryChanged(Inventory __instance)
         {
@@ -372,7 +343,7 @@ namespace DiagLayer
                         chest,
                         "from=" + __instance.GetOwner() + ";to=" + __0,
                         Severity.Info,
-                        "stack: " + ChestDiagnostics.Stack(1, 10)
+                        "stack: " + ChestDiagnostics.Stack(10)
                     );
                 }
             }
@@ -409,14 +380,16 @@ namespace DiagLayer
                     long owner = __1.ReadLong();
                     Vector3 position = __1.ReadVector3();
                     int size = __1.ReadInt();
+                    // Whatever the sender put here, a negative one walks us back over the same record forever
+                    if (size < 0 || size > __1.Size() - __1.GetPos())
+                        throw new FormatException("record for " + id + " claims " + size + " bytes");
+
                     __1.SetPos(__1.GetPos() + size);
                     Container? chest = ContainerTracker.Find(id);
-                    ZDO? zdo = ContainerTracker.LiveZdo(chest);
                     // Moving boats and carts bump DataRevision constantly for position sync,
                     // ignore those unless the owner changed
                     if (
-                        !ReferenceEquals(chest, null)
-                        && zdo != null
+                        ContainerTracker.LiveZdo(chest) is ZDO zdo
                         && (owner != zdo.GetOwner() || (revision != zdo.DataRevision && position == zdo.GetPosition()))
                     )
                     {
@@ -449,11 +422,8 @@ namespace DiagLayer
             }
         }
 
-        private static string PeerOf(ZRpc? rpc)
+        private static string PeerOf(ZRpc rpc)
         {
-            if (rpc == null || ZNet.instance == null)
-                return "";
-
             ZNetPeer? peer = ZNet.instance.GetPeers().Find(value => value.m_rpc == rpc);
             if (peer == null)
                 return "";
@@ -461,66 +431,66 @@ namespace DiagLayer
             return peer.m_uid + (peer.m_server ? "(server)" : "");
         }
 
-        private static void GameStarted()
-        {
-            try
-            {
-                DiagnosticReport.GameStarted();
-            }
-            catch (Exception error)
-            {
-                ChestDiagnostics.Fault("GameStarted", error);
-            }
-        }
+        private static void GameStarted() => ChestDiagnostics.Guarded("GameStarted", DiagnosticReport.GameStarted);
 
-        private static void Spawned(Player __instance)
-        {
-            try
-            {
-                if (__instance == Player.m_localPlayer)
-                    DiagnosticReport.LocalPlayerSpawned(__instance);
-            }
-            catch (Exception error)
-            {
-                ChestDiagnostics.Fault("Spawned", error);
-            }
-        }
+        private static void Spawned(Player __instance) =>
+            ChestDiagnostics.Guarded(
+                "Spawned",
+                () =>
+                {
+                    if (__instance == Player.m_localPlayer)
+                        DiagnosticReport.LocalPlayerSpawned();
+                }
+            );
 
-        private static void Disconnecting(ZNetPeer __0)
-        {
-            try
-            {
-                DiagnosticReport.PeerDisconnecting(__0);
-            }
-            catch (Exception error)
-            {
-                ChestDiagnostics.Fault("Disconnecting", error);
-            }
-        }
+        private static void Disconnecting(ZNetPeer __0) =>
+            ChestDiagnostics.Guarded("Disconnecting", () => DiagnosticReport.PeerDisconnecting(__0));
 
         // Don't let this throw or ZNet.Shutdown aborts before saving the world
-        private static void ShuttingDown()
-        {
-            try
-            {
-                DiagnosticReport.WorldShutdown();
-            }
-            catch (Exception error)
-            {
-                ChestDiagnostics.Fault("ShuttingDown", error);
-            }
-        }
+        private static void ShuttingDown() => ChestDiagnostics.Guarded("ShuttingDown", DiagnosticReport.WorldShutdown);
 
-        private static void PeerAdded(ZNetPeer __0) => ReportUpload.PeerAdded(__0);
+        // A player's game has to listen from the moment it connects. ServerSync and friends hold the server's
+        // PeerInfo back while a player joins, so whatever the server sends from AddPeer gets there first,
+        // before the player's own AddPeer has run.
+        private static void Connected(ZNetPeer __0) =>
+            ChestDiagnostics.Guarded(
+                "Connected",
+                () =>
+                {
+                    if (ZNet.instance.IsServer())
+                        return;
+
+                    ReportUpload.Connected(__0);
+                    DiagnosticReport.Connected(__0);
+                }
+            );
+
+        // The server only listens to a peer once the game has let it in
+        private static void PeerAdded(ZNetPeer __0) =>
+            ChestDiagnostics.Guarded(
+                "PeerAdded",
+                () =>
+                {
+                    if (!ZNet.instance.IsServer())
+                        return;
+
+                    ReportUpload.PeerAdded(__0);
+                    DiagnosticReport.PeerAdded(__0);
+                }
+            );
 
         internal static void Forget(ZDOID id)
         {
+            if (viewed == id)
+                viewed = ZDOID.None;
+
             states.Remove(id);
             contents.Remove(id);
         }
 
         internal static void ClearState()
         {
+            viewed = ZDOID.None;
             states.Clear();
             contents.Clear();
         }
@@ -529,11 +499,8 @@ namespace DiagLayer
         {
             harmony.UnpatchSelf();
             hooks.Clear();
-            targets.Clear();
             built.Clear();
-            ClearState();
             installed = false;
-            verified = false;
             Enabled = false;
         }
     }

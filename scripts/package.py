@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import shutil
 import zipfile
 
 from thunderstore import check_sources
@@ -17,13 +16,7 @@ def main():
     built = ROOT / PLUGIN_DLL
     require(built.is_file(), f"Missing {PLUGIN_DLL}. Build the plugin first.")
 
-    payload = package / PACKAGE_DLL
-    payload.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(built, payload)
-
-    shutil.copyfile(ROOT / "README.md", package / "README.md")
-    shutil.copyfile(ROOT / "LICENSE", package / "LICENSE")
-
+    sources = {"README.md": ROOT / "README.md", "LICENSE": ROOT / "LICENSE", PACKAGE_DLL: built}
     members = ["manifest.json", "README.md", "CHANGELOG.md", "LICENSE", "icon.png", PACKAGE_DLL]
     output = ROOT / "dist" / (manifest["name"] + "-" + manifest["version_number"] + ".zip")
     output.parent.mkdir(exist_ok=True)
@@ -33,10 +26,7 @@ def main():
             info = zipfile.ZipInfo(member, date_time=(2026, 9, 30, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
-            archive.writestr(info, (package / member).read_bytes(), compresslevel=9)
-
-    with zipfile.ZipFile(output) as archive:
-        require(archive.testzip() is None, "Package archive is corrupt")
+            archive.writestr(info, sources.get(member, package / member).read_bytes(), compresslevel=9)
 
     print(
         json.dumps(

@@ -2,13 +2,11 @@
 
 import argparse
 import json
-import os
-import shutil
 import subprocess
 import sys
 
 from thunderstore import check_sources
-from tooling import ROOT, child_environment, installation_paths, load_local_env, reference_assemblies
+from tooling import ROOT, child_environment, configured_directory, installation_paths
 
 
 def main():
@@ -19,17 +17,11 @@ def main():
 
     packaging = not (args.build_only or args.no_package)
 
-    load_local_env()
     if packaging:
-        if not os.environ.get("DEDICATED_SERVER_PATH"):
-            raise RuntimeError("Set DEDICATED_SERVER_PATH so packaging runs both client and server tests.")
+        configured_directory("DEDICATED_SERVER_PATH")
 
         # Catch bad manifest/changelog stuff before sitting through a full build
         check_sources(json.loads((ROOT / "package/manifest.json").read_text(encoding="utf-8")))
-
-    dotnet = shutil.which("dotnet")
-    if not dotnet:
-        raise FileNotFoundError("Install the .NET SDK version pinned in global.json and put dotnet on PATH.")
 
     profile, game = installation_paths()
     environment = child_environment(profile, game)
@@ -42,11 +34,10 @@ def main():
     )
 
     project = "tests/DiagLayer.Tests/DiagLayer.Tests.csproj"
-    framework = "-p:TargetFrameworkRootPath=" + reference_assemblies()
 
     subprocess.run(
         [
-            dotnet,
+            "dotnet",
             "build",
             project,
             "--configuration",
@@ -54,8 +45,6 @@ def main():
             "--no-restore",
             "--nologo",
             "-p:UseSharedCompilation=false",
-            "-nodeReuse:false",
-            framework,
         ],
         cwd=ROOT,
         env=environment,
@@ -64,7 +53,6 @@ def main():
     if args.build_only:
         return
 
-    # Run in a child process so a mono crash doesn't take this script down with it
     subprocess.run(
         [sys.executable, "-B", str(ROOT / "scripts/test-existing-build.py")],
         cwd=ROOT,

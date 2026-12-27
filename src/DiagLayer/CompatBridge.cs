@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using BepInEx.Bootstrap;
@@ -19,7 +20,7 @@ using OperationCallback = System.Func<
 
 namespace DiagLayer
 {
-    // Hooks CrossModCompat's (or the older DeepNorthCompat's) CompatEvents if it's installed. All optional.
+    // Hooks CrossModCompat's CompatEvents if it's installed. All optional.
     internal static class CompatBridge
     {
         private static readonly Action<string, Container?, string, int, string> onEventHandler = HandleEvent;
@@ -35,62 +36,38 @@ namespace DiagLayer
 
         private static readonly OperationCallback onOperationHandler = HandleOperation;
 
-        private static Type? attachedType;
         private static IDisposable? registration;
         private static MethodInfo? patchOutcomesMethod;
         private static PropertyInfo? chestSettingsSummaryProperty;
         private static PropertyInfo? isIdleSettledProperty;
         private static PropertyInfo? idleSyncStatsProperty;
 
-        internal static bool Attached => registration != null;
-
         internal static void Attach()
         {
-            if (registration != null)
+            const string mod = KnownMods.CrossModCompat;
+            if (!Chainloader.PluginInfos.TryGetValue(mod, out BepInEx.PluginInfo? info) || info.Instance == null)
                 return;
 
-            // CrossModCompat first, DeepNorthCompat is the old name for it
-            foreach (string mod in new[] { KnownMods.CrossModCompat, KnownMods.DeepNorthCompat })
+            Type? events = info.Instance.GetType().Assembly.GetType(mod + ".CompatEvents", throwOnError: false);
+            if (events == null)
             {
-                if (!Chainloader.PluginInfos.TryGetValue(mod, out BepInEx.PluginInfo? info) || info.Instance == null)
-                    continue;
-
-                Type? events = info.Instance.GetType().Assembly.GetType(mod + ".CompatEvents", throwOnError: false);
-                if (events == null)
-                {
-                    DiagLog.Info("DiagLayer: " + mod + " has no CompatEvents; skipping " + mod + " events.");
-                    return;
-                }
-
-                Attach(events);
+                DiagLog.Info("DiagLayer: " + mod + " has no CompatEvents; skipping " + mod + " events.");
                 return;
             }
+
+            Attach(events);
         }
 
         internal static void Attach(Type eventsType)
         {
-            if (attachedType == eventsType && registration != null)
-                return;
-
-            Detach();
             string type = eventsType.FullName;
             string mod = eventsType.Assembly.GetName().Name;
 
             try
             {
                 const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
-                MethodInfo? register = eventsType.GetMethod(
-                    "Register",
-                    flags,
-                    null,
-                    [
-                        onEventHandler.GetType(),
-                        onOperationScopeHandler.GetType(),
-                        onCraftHandler.GetType(),
-                        onOperationHandler.GetType(),
-                    ],
-                    null
-                );
+                object[] handlers = [onEventHandler, onOperationScopeHandler, onCraftHandler, onOperationHandler];
+                MethodInfo? register = eventsType.GetMethod("Register", flags, null, Type.GetTypeArray(handlers), null);
 
                 if (register == null || !typeof(IDisposable).IsAssignableFrom(register.ReturnType))
                 {
@@ -98,16 +75,12 @@ namespace DiagLayer
                     return;
                 }
 
-                if (
-                    register.Invoke(null, [onEventHandler, onOperationScopeHandler, onCraftHandler, onOperationHandler])
-                    is not IDisposable handle
-                )
+                if (register.Invoke(null, handlers) is not IDisposable handle)
                 {
                     DiagLog.Warning("DiagLayer: " + type + " already has an observer; skipping " + mod + " events.");
                     return;
                 }
 
-                attachedType = eventsType;
                 registration = handle;
                 patchOutcomesMethod = eventsType.GetMethod("PatchOutcomes", flags, null, Type.EmptyTypes, null);
                 chestSettingsSummaryProperty = eventsType.GetProperty("ChestSettingsSummary", flags);
@@ -126,7 +99,6 @@ namespace DiagLayer
         {
             IDisposable? handle = registration;
             registration = null;
-            attachedType = null;
             patchOutcomesMethod = null;
             chestSettingsSummaryProperty = null;
             isIdleSettledProperty = null;
@@ -160,77 +132,51 @@ namespace DiagLayer
                 }
             }
 
-            return "DiagLayer " + typeof(Plugin).Assembly.GetName().Version.ToString(3);
+            return "DiagLayer " + Plugin.Version;
         }
 
-        internal static string? ChestSettingsSummary()
+        internal static string? ChestSettingsSummary() =>
+            Read<Func<string>, string?>(chestSettingsSummaryProperty, reader => reader(), null);
+
+        internal static bool IsIdleSettled(ZSyncTransform sync) =>
+            Read<Func<ZSyncTransform, bool>, bool>(isIdleSettledProperty, reader => reader(sync), false);
+
+        internal static (bool Active, int Settled, long Skipped, long Checked)? IdleSyncStats() =>
+            Read<
+                Func<(bool Active, int Settled, long Skipped, long Checked)>,
+                (bool Active, int Settled, long Skipped, long Checked)?
+            >(idleSyncStatsProperty, reader => reader(), null);
+
+        private static TResult Read<TReader, TResult>(
+            PropertyInfo? property,
+            Func<TReader, TResult> read,
+            TResult absent
+        )
         {
-            if (chestSettingsSummaryProperty?.GetValue(null) is not Func<string> reader)
-                return null;
+            if (property?.GetValue(null) is not TReader reader)
+                return absent;
 
             try
             {
-                return reader();
+                return read(reader);
             }
             catch (Exception error)
             {
-                ChestDiagnostics.Fault("CompatBridge.ChestSettingsSummary", error);
-                return null;
-            }
-        }
-
-        internal static bool IsIdleSettled(ZSyncTransform sync)
-        {
-            if (isIdleSettledProperty?.GetValue(null) is not Func<ZSyncTransform, bool> reader)
-                return false;
-
-            try
-            {
-                return reader(sync);
-            }
-            catch (Exception error)
-            {
-                ChestDiagnostics.Fault("CompatBridge.IsIdleSettled", error);
-                return false;
-            }
-        }
-
-        internal static (bool Active, int Settled, long Skipped, long Checked)? IdleSyncStats()
-        {
-            if (
-                idleSyncStatsProperty?.GetValue(null)
-                is not Func<(bool Active, int Settled, long Skipped, long Checked)> reader
-            )
-                return null;
-
-            try
-            {
-                return reader();
-            }
-            catch (Exception error)
-            {
-                ChestDiagnostics.Fault("CompatBridge.IdleSyncStats", error);
-                return null;
+                ChestDiagnostics.Fault("CompatBridge." + property.Name, error);
+                return absent;
             }
         }
 
         private static void HandleEvent(string kind, Container? chest, string details, int severity, string extra)
         {
-            try
+            Severity level = severity switch
             {
-                Severity level = severity switch
-                {
-                    1 => Severity.Warning,
-                    2 => Severity.Problem,
-                    _ => Severity.Info,
-                };
+                1 => Severity.Warning,
+                2 => Severity.Problem,
+                _ => Severity.Info,
+            };
 
-                ChestDiagnostics.Record(kind, chest, details, level, extra);
-            }
-            catch (Exception error)
-            {
-                ChestDiagnostics.Fault("CompatBridge.Event", error);
-            }
+            ChestDiagnostics.Record(kind, chest, details, level, extra);
         }
 
         private static Action? HandleOperationScope(string operation)
@@ -341,7 +287,7 @@ namespace DiagLayer
                     "operation-start",
                     null,
                     "range="
-                        + range
+                        + range.ToString(CultureInfo.InvariantCulture)
                         + ";position="
                         + WorldProbe.Text(position)
                         + ";player_items="

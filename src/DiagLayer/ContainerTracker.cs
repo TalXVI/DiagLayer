@@ -19,23 +19,13 @@ namespace DiagLayer
             uint
         >(AccessTools.Field(typeof(Container), "m_lastRevision"));
 
-        private static readonly Dictionary<ZNetView, Container> views = new Dictionary<ZNetView, Container>(
-            ReferenceComparer<ZNetView>.Instance
-        );
-
-        private static readonly Dictionary<Container, ZDOID> ids = new Dictionary<Container, ZDOID>(
-            ReferenceComparer<Container>.Instance
-        );
-
+        private static readonly Dictionary<ZNetView, Container> views = [];
+        private static readonly Dictionary<Container, ZDOID> ids = [];
         private static readonly Dictionary<ZDOID, Container> containers = [];
         private static readonly Dictionary<Inventory, Container> inventories = [];
         private static readonly Dictionary<ZDOID, (uint Revision, string Hash)> hashes = [];
 
-        internal static ZNetView? View(Container? chest)
-        {
-            ZNetView? owner = chest == null ? null : view(chest);
-            return owner == null ? null : owner;
-        }
+        internal static ZNetView? View(Container? chest) => chest == null ? null : view(chest);
 
         // Returns null as soon as ZNetScene resets the view, even before Unity destroys the GO
         internal static ZDO? LiveZdo(Container? chest)
@@ -70,11 +60,8 @@ namespace DiagLayer
             if (payload != null)
             {
                 using (var sha = SHA256.Create())
-                    hash = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", "").ToLowerInvariant();
+                    hash = BitConverter.ToString(sha.ComputeHash(payload), 0, 6).Replace("-", "").ToLowerInvariant();
             }
-
-            if (hashes.Count > 4096)
-                hashes.Clear();
 
             hashes[zdo.m_uid] = (zdo.DataRevision, hash);
             return hash;

@@ -22,7 +22,6 @@ def mono_library(game):
     names = {
         "win32": ("mono-2.0-bdwgc.dll",),
         "linux": ("libmonobdwgc-2.0.so", "libmono-2.0-bdwgc.so"),
-        "darwin": ("libmonobdwgc-2.0.dylib", "libmono-2.0-bdwgc.dylib"),
     }
     if sys.platform not in names:
         raise RuntimeError("Set DIAGLAYER_MONO_LIBRARY for this platform.")
@@ -36,7 +35,7 @@ def mono_library(game):
     return matches[0]
 
 
-def run_suite(runtime, game, executable, mode, extra_args=None):
+def run_suite(runtime, game, mode, extra_args):
     def bind(name, result, *arguments):
         function = getattr(runtime, name)
         function.restype = result
@@ -56,7 +55,7 @@ def run_suite(runtime, game, executable, mode, extra_args=None):
     execute = bind("mono_jit_exec", integer, pointer, pointer, integer, ctypes.POINTER(string))
     cleanup = bind("mono_jit_cleanup", None, pointer)
 
-    managed = str(managed_path(game)).encode("utf-8")
+    managed = str(managed_path(game, mode)).encode("utf-8")
     set_dirs(managed, str(game / "MonoBleedingEdge/etc").encode("utf-8"))
     set_assemblies(managed)
     config_parse(None)
@@ -76,11 +75,6 @@ def run_suite(runtime, game, executable, mode, extra_args=None):
             for index in range(3):
                 values[index] = 0
 
-        def vector2_zero(result):
-            values = ctypes.cast(result, ctypes.POINTER(ctypes.c_float))
-            values[0] = 0
-            values[1] = 0
-
         # Fake just enough Unity icalls to keep mono from crashing. Hold onto the list so ctypes doesn't GC them.
         callbacks = [
             (
@@ -88,27 +82,7 @@ def run_suite(runtime, game, executable, mode, extra_args=None):
                 ctypes.CFUNCTYPE(integer)(lambda: 44 if mode == "server" else 2),
             ),
             ("UnityEngine.Object::GetOffsetOfInstanceIDInCPlusPlusObject", ctypes.CFUNCTYPE(integer)(lambda: 0)),
-            ("UnityEngine.Object::CurrentThreadIsMainThread", ctypes.CFUNCTYPE(integer)(lambda: 1)),
             ("UnityEngine.Animator::StringToHash_Injected", ctypes.CFUNCTYPE(integer, pointer)(lambda span: 0)),
-            ("UnityEngine.Random::get_value", ctypes.CFUNCTYPE(ctypes.c_float)(lambda: 0.5)),
-            (
-                "UnityEngine.Random::Range",
-                ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_float, ctypes.c_float)(
-                    lambda low, high: (low + high) * 0.5
-                ),
-            ),
-            (
-                "UnityEngine.Random::RandomRangeInt",
-                ctypes.CFUNCTYPE(integer, integer, integer)(
-                    lambda low, high: (low + high - 1) // 2 if high > low else low
-                ),
-            ),
-            (
-                "UnityEngine.Quaternion::Internal_FromEulerRad_Injected",
-                ctypes.CFUNCTYPE(None, pointer, pointer)(quaternion_identity),
-            ),
-            ("UnityEngine.Random::get_insideUnitSphere_Injected", ctypes.CFUNCTYPE(None, pointer)(vector_zero)),
-            ("UnityEngine.Random::GetRandomUnitCircle", ctypes.CFUNCTYPE(None, pointer)(vector2_zero)),
             (
                 "UnityEngine.Component::get_gameObject_Injected",
                 ctypes.CFUNCTYPE(pointer, pointer)(lambda component: None),
@@ -116,10 +90,6 @@ def run_suite(runtime, game, executable, mode, extra_args=None):
             (
                 "UnityEngine.Component::get_transform_Injected",
                 ctypes.CFUNCTYPE(pointer, pointer)(lambda component: None),
-            ),
-            (
-                "UnityEngine.Behaviour::set_enabled_Injected",
-                ctypes.CFUNCTYPE(None, pointer, integer)(lambda component, enabled: None),
             ),
             (
                 "UnityEngine.GameObject::SetActive_Injected",
@@ -138,25 +108,13 @@ def run_suite(runtime, game, executable, mode, extra_args=None):
                 ctypes.CFUNCTYPE(None, pointer, pointer)(lambda rotation, result: vector_zero(result)),
             ),
             (
-                "UnityEngine.Quaternion::LookRotation_Injected",
-                ctypes.CFUNCTYPE(None, pointer, pointer, pointer)(
-                    lambda forward, up, result: quaternion_identity(None, result)
-                ),
-            ),
-            (
                 "UnityEngine.Random::get_rotation_Injected",
                 ctypes.CFUNCTYPE(None, pointer)(lambda result: quaternion_identity(None, result)),
             ),
             ("UnityEngine.Time::get_frameCount", ctypes.CFUNCTYPE(integer)(lambda: 1)),
-            ("UnityEngine.Time::get_fixedTime", ctypes.CFUNCTYPE(ctypes.c_float)(lambda: 0)),
-            ("UnityEngine.Time::get_deltaTime", ctypes.CFUNCTYPE(ctypes.c_float)(lambda: 1 / 60)),
             ("UnityEngine.Time::get_unscaledTime", ctypes.CFUNCTYPE(ctypes.c_float)(lambda: 0)),
             ("UnityEngine.Time::get_realtimeSinceStartup", ctypes.CFUNCTYPE(ctypes.c_float)(lambda: 0)),
             ("UnityEngine.Time::get_time", ctypes.CFUNCTYPE(ctypes.c_float)(lambda: 0)),
-            ("UnityEngine.Time::get_fixedDeltaTime", ctypes.CFUNCTYPE(ctypes.c_float)(lambda: 0.02)),
-            ("UnityEngine.Screen::get_width", ctypes.CFUNCTYPE(integer)(lambda: 1920)),
-            ("UnityEngine.Screen::get_height", ctypes.CFUNCTYPE(integer)(lambda: 1080)),
-            ("UnityEngine.LayerMask::NameToLayer_Injected", ctypes.CFUNCTYPE(integer, pointer)(lambda span: 0)),
             # Valheim's ZoneSystem/Utils touches Application.persistentDataPath during WorldProbeTests
             (
                 "UnityEngine.Application::get_persistentDataPath_Injected",
@@ -171,12 +129,12 @@ def run_suite(runtime, game, executable, mode, extra_args=None):
         for name, callback in callbacks:
             register(name.encode("ascii"), ctypes.cast(callback, pointer))
 
-        test = str(executable).encode("utf-8")
+        test = str(TEST_EXECUTABLE).encode("utf-8")
         assembly = open_assembly(domain, test)
         if not assembly:
             raise RuntimeError("Mono could not open offline tests.")
 
-        mono_args = [test, b"--mode", mode.encode("ascii")] + [arg.encode("utf-8") for arg in (extra_args or ())]
+        mono_args = [test] + [arg.encode("utf-8") for arg in extra_args]
         argv = (string * (len(mono_args) + 1))(*mono_args, None)
         return execute(domain, assembly, len(mono_args), argv)
     finally:
@@ -214,12 +172,7 @@ def main():
         if args.mode == "client":
             cases = [("client", game)]
         elif args.mode == "server":
-            server = (
-                configured_directory("DEDICATED_SERVER_PATH")
-                if os.environ.get("DEDICATED_SERVER_PATH")
-                else game
-            )
-            cases = [("server", server)]
+            cases = [("server", configured_directory("DEDICATED_SERVER_PATH"))]
         else:
             cases = [("client", game)]
             if os.environ.get("DEDICATED_SERVER_PATH"):
@@ -274,21 +227,15 @@ def main():
     if not TEST_EXECUTABLE.is_file():
         raise FileNotFoundError("Build the offline tests with scripts/build-and-test.py first.")
 
-    profile, game = installation_paths()
-    if args.mode == "server" and os.environ.get("DEDICATED_SERVER_PATH"):
-        game = configured_directory("DEDICATED_SERVER_PATH")
-    os.environ.update(child_environment(profile, game))
+    _, game = installation_paths()
     role_filter = "cat != ClientOnly" if args.mode == "server" else "cat != ServerOnly"
     where = f"({role_filter}) && ({args.where})" if args.where else role_filter
     extra_args = ["--noheader", "--noresult", "--workers=0", "--where", where]
     library = mono_library(game)
-    dll_directory = os.add_dll_directory(str(library.parent)) if os.name == "nt" else None
-    try:
-        runtime = ctypes.CDLL(str(library), mode=ctypes.RTLD_GLOBAL)
-        return run_suite(runtime, game, TEST_EXECUTABLE, args.mode, extra_args)
-    finally:
-        if dll_directory is not None:
-            dll_directory.close()
+    if os.name == "nt":
+        os.add_dll_directory(str(library.parent))  # GZipStream needs MonoPosixHelper.dll from in here
+    runtime = ctypes.CDLL(str(library), mode=ctypes.RTLD_GLOBAL)
+    return run_suite(runtime, game, args.mode, extra_args)
 
 
 if __name__ == "__main__":

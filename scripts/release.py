@@ -1,16 +1,17 @@
 """Test the pushed main commit and create its GitHub release, which publishes it to Thunderstore."""
 
 import json
-import re
 import shutil
 import subprocess
 import sys
 
+from thunderstore import release_notes
 from tooling import ROOT, require
 
 
 def git(*args):
-    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    # Leave stderr alone so git's own explanation still shows up when it fails
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
 def main():
@@ -30,10 +31,10 @@ def main():
     require(commit == git("rev-parse", "origin/main"), "Push main so it matches origin/main before releasing")
     require(not git("ls-remote", "--tags", "origin", "refs/tags/" + tag), f"{tag} already exists on GitHub")
 
+    notes = release_notes(version)
+
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/build-and-test.py")], cwd=ROOT, check=True)
 
-    changelog = (ROOT / "package/CHANGELOG.md").read_text(encoding="utf-8")
-    notes = re.search(rf"^## {re.escape(version)}\n(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
     archive = ROOT / "dist" / f"{manifest['name']}-{version}.zip"
     subprocess.run(
         [
@@ -47,7 +48,7 @@ def main():
             "--title",
             f"{manifest['name']} {version}",
             "--notes",
-            notes.group(1).strip(),
+            notes,
         ],
         cwd=ROOT,
         check=True,

@@ -10,9 +10,6 @@ namespace DiagLayer
         internal static string Header<TColumn>()
             where TColumn : struct, Enum => string.Join("\t", Enum.GetNames(typeof(TColumn)).Select(SnakeCase));
 
-        internal static int Count<TColumn>()
-            where TColumn : struct, Enum => Enum.GetNames(typeof(TColumn)).Length;
-
         private static string SnakeCase(string name)
         {
             var snake = new StringBuilder(name.Length + 4);

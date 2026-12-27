@@ -18,8 +18,8 @@ namespace DiagLayer
             + "carry this block for the same point, so compare them line by line. `ground` is the terrain collider "
             + "that creatures and spawn checks use. `generated` is the height before any edit, `stored` is the "
             + "saved terrain edit and `applied` is how much of it this peer's terrain shows. `LIMITED` marks a peer "
-            + "that applies less than it stores, which happens when its terrain height limit is lower than the one "
-            + "used to make the edit. `owner` is `self`, `server`, `none` or a peer ID. A creature line ends with "
+            + "that applies less than the level edit it stores, which happens when its terrain height limit is lower "
+            + "than the one used to make the edit. `owner` is `self`, `server`, `none` or a peer ID. A creature line ends with "
             + "`BELOW GROUND` when the creature is more than 1 m under this peer's terrain. In the synced-object "
             + "census, `settled` means the next vanilla sync would change nothing, and `skipped` counts sync calls "
             + "the patch avoided.";
@@ -28,6 +28,7 @@ namespace DiagLayer
         private const float CreatureRange = 64f;
         private const int AreaLimit = 30;
         private const int CreatureLimit = 25;
+        private const int PrefabLimit = 15;
         private static readonly string[] TerrainMethods = ["LevelTerrain", "RaiseTerrain", "ApplyToHeightmap"];
 
         private static readonly AccessTools.FieldRef<Heightmap, HeightmapBuilder.HMBuildData> buildData =
@@ -57,72 +58,50 @@ namespace DiagLayer
             List<SpawnSystem>
         >(AccessTools.Field(typeof(SpawnSystem), "m_instances"));
 
-        private static readonly AccessTools.FieldRef<SpawnSystem, ZNetView> spawnView = AccessTools.FieldRefAccess<
-            SpawnSystem,
-            ZNetView
-        >("m_nview");
-
         internal static string[] Capture(Vector3 point, ZDOID looked)
         {
             var lines = new List<string>();
-            Part(
+            Line(
                 lines,
                 "position",
                 () =>
-                    lines.Add(
-                        "position: "
-                            + Text(point)
-                            + "; zone "
-                            + Zone(point)
-                            + "; water level "
-                            + (ZoneSystem.instance == null ? "unknown" : Number(ZoneSystem.instance.m_waterLevel))
-                    )
+                    Text(point)
+                    + "; zone "
+                    + Zone(point)
+                    + "; water level "
+                    + (ZoneSystem.instance == null ? "unknown" : Number(ZoneSystem.instance.m_waterLevel))
             );
             float? ground = null;
 
-            Part(
+            Line(
                 lines,
                 "ground",
                 () =>
                 {
                     ground = Ground(point);
-                    lines.Add(
-                        "ground: "
-                            + (
-                                ground == null
-                                    ? "no terrain collider here. This peer has not loaded the zone."
-                                    : Number(ground.Value)
-                            )
-                    );
+                    return ground == null
+                        ? "no terrain collider here. This peer has not loaded the zone."
+                        : Number(ground.Value);
                 }
             );
 
             Part(lines, "terrain", () => Terrain(lines, point));
-            Part(lines, "terrain hooks", () => lines.Add("terrain hooks: " + Hooks()));
-            Part(
+            Line(lines, "terrain hooks", Hooks);
+            Line(
                 lines,
                 "height limit mod",
                 () =>
-                    lines.Add(
-                        "height limit mod: "
-                            + Mod(
-                                KnownMods.HeightmapUnlimited,
-                                key => key.EndsWith(" Height", StringComparison.Ordinal)
-                            )
+                    Mod(
+                        "digitalroot.mods.heightmapunlimitedjvl",
+                        key => key.EndsWith(" Height", StringComparison.Ordinal)
                     )
             );
-            Part(lines, "spawn system", () => lines.Add("spawn system: " + Spawner(point)));
-            Part(
+            Line(lines, "spawn system", () => Spawner(point));
+            Line(
                 lines,
                 "workbench mod",
                 () =>
-                    lines.Add(
-                        "workbench mod: "
-                            + Mod(
-                                KnownMods.WorkbenchTweaks,
-                                key => key.StartsWith("WorkBenchRange", StringComparison.Ordinal)
-                            )
-                    )
+                    Mod("Azumatt.AzuWorkbenchTweaks", key => key.StartsWith("WorkBenchRange", StringComparison.Ordinal))
             );
             Part(lines, "base protection", () => Areas(lines, point, ground));
             Part(lines, "creatures", () => Creatures(lines, point, looked));
@@ -141,6 +120,9 @@ namespace DiagLayer
                 lines.Add(name + ": unavailable (" + error.GetType().Name + ": " + error.Message.Split('\n')[0] + ")");
             }
         }
+
+        private static void Line(List<string> lines, string name, Func<string> value) =>
+            Part(lines, name, () => lines.Add(name + ": " + value()));
 
         private static float? Ground(Vector3 point) =>
             ZoneSystem.instance != null && ZoneSystem.instance.GetGroundHeight(point, out float height) ? height : null;
@@ -165,12 +147,6 @@ namespace DiagLayer
 
             map.WorldToVertex(point, out int x, out int y);
 
-            if (x < 0 || y < 0 || x >= side || y >= side)
-            {
-                lines.Add("heightmap: position is outside the loaded heightmap");
-                return;
-            }
-
             int index = y * side + x;
             float lift = map.transform.position.y;
             float applied = map.GetHeight(x, y) - generated[index];
@@ -184,24 +160,15 @@ namespace DiagLayer
                 + Signed(applied);
 
             var edits = TerrainComp.FindTerrainCompiler(point);
-            float[]? level = edits == null ? null : levelDelta(edits);
-            float[]? smooth = edits == null ? null : smoothDelta(edits);
-            if (
-                edits == null
-                || level == null
-                || smooth == null
-                || level.Length != side * side
-                || smooth.Length != side * side
-            )
+            if (edits == null)
             {
                 lines.Add(heights);
-                lines.Add(
-                    "terrain edits: "
-                        + (edits == null ? "none stored for this zone on this peer" : "stored, but not loaded yet")
-                );
+                lines.Add("terrain edits: none stored for this zone on this peer");
                 return;
             }
 
+            float[] level = levelDelta(edits);
+            float[] smooth = smoothDelta(edits);
             float stored = level[index] + smooth[index];
             lines.Add(
                 heights
@@ -212,7 +179,7 @@ namespace DiagLayer
                     + ", smooth "
                     + Signed(smooth[index])
                     + "); "
-                    + Verdict(stored, applied)
+                    + Verdict(level[index], smooth[index], applied)
             );
             Scan(lines, edits, map, generated, level, smooth, side);
         }
@@ -241,7 +208,7 @@ namespace DiagLayer
                 low = Math.Min(low, change);
                 high = Math.Max(high, change);
 
-                if (Limited(change, map.GetHeight(i % side, i / side) - generated[i]))
+                if (Limited(level[i], smooth[i], map.GetHeight(i % side, i / side) - generated[i]))
                     limited++;
             }
 
@@ -262,13 +229,22 @@ namespace DiagLayer
             );
         }
 
-        private static bool Limited(float stored, float applied) =>
+        private static bool Capped(float stored, float applied) =>
             Math.Abs(stored) - Math.Abs(applied) > 0.1f && stored * applied >= 0;
 
-        private static string Verdict(float stored, float applied)
+        // The game caps the level part at 8 m, then smoothing can add another meter that gets cut off on every peer.
+        // Only a level part past the cap means someone with a higher limit made the edit.
+        private static bool Limited(float level, float smooth, float applied) =>
+            Capped(level + smooth, applied) && Capped(level, applied);
+
+        private static string Verdict(float level, float smooth, float applied)
         {
-            if (Limited(stored, applied))
+            float stored = level + smooth;
+            if (Limited(level, smooth, applied))
                 return "LIMITED: this peer stores " + Signed(stored) + " and applies " + Signed(applied);
+
+            if (Capped(stored, applied))
+                return "applied up to this peer's height limit";
 
             if (Math.Abs(stored - applied) > 0.1f)
                 return "applied differs from stored";
@@ -295,6 +271,7 @@ namespace DiagLayer
                                 .Concat(patches.Prefixes.Select(patch => "prefix " + patch.owner))
                                 .Concat(patches.Postfixes.Select(patch => "postfix " + patch.owner))
                                 .Concat(patches.Finalizers.Select(patch => "finalizer " + patch.owner))
+                                .Concat(patches.ILManipulators.Select(patch => "il manipulator " + patch.owner))
                                 .ToList();
 
                     return name + " " + (owners.Count == 0 ? "none" : string.Join(", ", owners));
@@ -332,14 +309,12 @@ namespace DiagLayer
             List<SpawnSystem> systems = spawnSystems();
             Vector2s zone = ZoneSystem.GetZone(point);
 
-            SpawnSystem? system = systems.Find(candidate =>
-                candidate != null && ZoneSystem.GetZone(candidate.transform.position) == zone
-            );
+            SpawnSystem? system = systems.Find(candidate => ZoneSystem.GetZone(candidate.transform.position) == zone);
 
             if (system == null)
                 return "none loaded for this zone (" + systems.Count + " loaded on this peer)";
 
-            return "owner " + Owner(spawnView(system));
+            return "owner " + Owner(system.GetComponent<ZNetView>());
         }
 
         private static void Areas(List<string> lines, Vector3 point, float? ground)
@@ -353,9 +328,8 @@ namespace DiagLayer
 
             (EffectArea Area, Collider Collider, Vector3 Centre, float Radius, float Distance)[] areas = EffectArea
                 .GetAllAreas()
-                .Where(area => area != null && (area.m_type & EffectArea.Type.PlayerBase) != 0)
+                .Where(area => (area.m_type & EffectArea.Type.PlayerBase) != 0)
                 .Select(area => (Area: area, Collider: area.GetComponent<Collider>()))
-                .Where(entry => entry.Collider != null)
                 .Select(entry => (entry.Area, entry.Collider, Sphere: Sphere(entry.Collider)))
                 .Select(entry =>
                     (
@@ -459,15 +433,15 @@ namespace DiagLayer
 
         private static void Creatures(List<string> lines, Vector3 point, ZDOID looked)
         {
+            bool Looked(Character creature) => !looked.IsNone() && creature.GetZDOID() == looked;
+
             (Character Creature, float Distance)[] near = Character
                 .GetAllCharacters()
                 .Where(creature => creature != null && !creature.IsPlayer())
                 .Select(creature =>
                     (Creature: creature, Distance: Vector3.Distance(creature.transform.position, point))
                 )
-                .Where(entry =>
-                    entry.Distance <= CreatureRange || (!looked.IsNone() && entry.Creature.GetZDOID() == looked)
-                )
+                .Where(entry => entry.Distance <= CreatureRange || Looked(entry.Creature))
                 .OrderBy(entry => entry.Distance)
                 .ToArray();
 
@@ -478,25 +452,21 @@ namespace DiagLayer
                     + near.Count(entry => entry.Distance <= CreatureRange)
                     + (looked.IsNone() ? "" : "; `*` marks the one the player looked at")
             );
-            bool found = false;
-            foreach (
-                (Character Creature, float Distance) entry in near.Where(
-                    (entry, index) => index < CreatureLimit || entry.Creature.GetZDOID() == looked
+            (Character Creature, float Distance)[] shown = near.Where(
+                    (entry, index) => index < CreatureLimit || Looked(entry.Creature)
                 )
-            )
-            {
-                bool marked = !looked.IsNone() && entry.Creature.GetZDOID() == looked;
-                found |= marked;
-                lines.Add(CreatureLine(entry.Creature, entry.Distance, marked));
-            }
+                .ToArray();
 
-            if (near.Length > CreatureLimit)
-                lines.Add("  (" + (near.Length - CreatureLimit) + " farther creatures not listed)");
+            foreach ((Character Creature, float Distance) entry in shown)
+                lines.Add(CreatureLine(entry.Creature, entry.Distance, Looked(entry.Creature)));
 
-            if (looked.IsNone() || found)
+            if (near.Length > shown.Length)
+                lines.Add("  (" + (near.Length - shown.Length) + " farther creatures not listed)");
+
+            if (looked.IsNone() || Array.Exists(shown, entry => Looked(entry.Creature)))
                 return;
 
-            ZDO? record = ZDOMan.instance == null ? null : ZDOMan.instance.GetZDO(looked);
+            ZDO? record = ZDOMan.instance.GetZDO(looked);
             lines.Add(
                 "* looked-at creature id="
                     + looked
@@ -541,16 +511,11 @@ namespace DiagLayer
                 );
         }
 
-        private static void Tally(IMonoUpdater updater, SyncedCounts totals, Dictionary<string, SyncedCounts> prefabs)
+        private static void Tally(ZSyncTransform sync, SyncedCounts totals, Dictionary<string, SyncedCounts> prefabs)
         {
-            if (updater is not ZSyncTransform sync || !sync)
-                return;
-
             ZNetView? view = sync.GetComponent<ZNetView>();
             ZDO? zdo = view ? view.GetZDO() : null;
-            ZNetScene scene = ZNetScene.instance;
-            GameObject? prefab = zdo == null || scene == null ? null : scene.GetPrefab(zdo.GetPrefab());
-            string name = prefab != null ? prefab.name : Utils.GetPrefabName(sync.gameObject);
+            string name = Utils.GetPrefabName(sync.gameObject);
             if (!prefabs.TryGetValue(name, out SyncedCounts? counts))
             {
                 counts = new SyncedCounts();
@@ -565,16 +530,34 @@ namespace DiagLayer
             bool inLiquid = floating && floating.HaveLiquidLevel();
             bool settled = CompatBridge.IsIdleSettled(sync);
             OwnerBucket owner = Bucket(zdo == null ? 0 : zdo.GetOwner());
-            Add(totals, owner, hasBody, sleeping, hasFloating, inLiquid, settled);
-            Add(counts, owner, hasBody, sleeping, hasFloating, inLiquid, settled);
+            foreach (SyncedCounts target in new[] { totals, counts })
+            {
+                target.Count++;
+                target.Owners[(int)owner]++;
+
+                if (hasBody)
+                    target.Bodies++;
+
+                if (sleeping)
+                    target.Sleeping++;
+
+                if (hasFloating)
+                    target.Floating++;
+
+                if (inLiquid)
+                    target.InLiquid++;
+
+                if (settled)
+                    target.Settled++;
+            }
         }
 
         private static void Synced(List<string> lines)
         {
             var totals = new SyncedCounts();
             var prefabs = new Dictionary<string, SyncedCounts>(StringComparer.Ordinal);
-            foreach (IMonoUpdater updater in ZSyncTransform.Instances)
-                Tally(updater, totals, prefabs);
+            foreach (ZSyncTransform sync in ZSyncTransform.Instances)
+                Tally(sync, totals, prefabs);
 
             if (totals.Count == 0)
             {
@@ -598,13 +581,13 @@ namespace DiagLayer
                 "synced objects: "
                     + totals.Count.ToString(CultureInfo.InvariantCulture)
                     + " loaded; owner self "
-                    + totals.Self
+                    + totals.Owners[(int)OwnerBucket.Self]
                     + ", server "
-                    + totals.Server
+                    + totals.Owners[(int)OwnerBucket.Server]
                     + ", other "
-                    + totals.Other
+                    + totals.Owners[(int)OwnerBucket.Other]
                     + ", none "
-                    + totals.None
+                    + totals.Owners[(int)OwnerBucket.None]
                     + "; bodies "
                     + totals.Bodies
                     + ", sleeping "
@@ -621,7 +604,7 @@ namespace DiagLayer
                 KeyValuePair<string, SyncedCounts> prefab in prefabs
                     .OrderByDescending(entry => entry.Value.Count)
                     .ThenBy(entry => entry.Key, StringComparer.Ordinal)
-                    .Take(15)
+                    .Take(PrefabLimit)
             )
             {
                 SyncedCounts count = prefab.Value;
@@ -631,13 +614,7 @@ namespace DiagLayer
                         + ": "
                         + count.Count
                         + "; owner self/server/other/none "
-                        + count.Self
-                        + "/"
-                        + count.Server
-                        + "/"
-                        + count.Other
-                        + "/"
-                        + count.None
+                        + string.Join("/", count.Owners)
                         + "; sleeping "
                         + count.Sleeping
                         + " of "
@@ -645,53 +622,12 @@ namespace DiagLayer
                         + " bodies; in liquid "
                         + count.InLiquid
                         + "; settled "
-                        + count.Settled
+                        + (stats?.Active == true ? count.Settled.ToString(CultureInfo.InvariantCulture) : "n/a")
                 );
             }
-        }
 
-        private static void Add(
-            SyncedCounts counts,
-            OwnerBucket owner,
-            bool hasBody,
-            bool sleeping,
-            bool floating,
-            bool inLiquid,
-            bool settled
-        )
-        {
-            counts.Count++;
-
-            switch (owner)
-            {
-                case OwnerBucket.Self:
-                    counts.Self++;
-                    break;
-                case OwnerBucket.Server:
-                    counts.Server++;
-                    break;
-                case OwnerBucket.Other:
-                    counts.Other++;
-                    break;
-                case OwnerBucket.None:
-                    counts.None++;
-                    break;
-            }
-
-            if (hasBody)
-                counts.Bodies++;
-
-            if (sleeping)
-                counts.Sleeping++;
-
-            if (floating)
-                counts.Floating++;
-
-            if (inLiquid)
-                counts.InLiquid++;
-
-            if (settled)
-                counts.Settled++;
+            if (prefabs.Count > PrefabLimit)
+                lines.Add("  (" + (prefabs.Count - PrefabLimit) + " more prefabs not listed)");
         }
 
         private static OwnerBucket Bucket(long owner)
@@ -699,13 +635,10 @@ namespace DiagLayer
             if (owner == 0)
                 return OwnerBucket.None;
 
-            if (ZDOMan.instance != null && owner == ZDOMan.GetSessionID())
+            if (owner == ZDOMan.GetSessionID())
                 return OwnerBucket.Self;
 
-            ZNet net = ZNet.instance;
-            return net != null && !net.IsServer() && net.GetServerPeer()?.m_uid == owner
-                ? OwnerBucket.Server
-                : OwnerBucket.Other;
+            return ZNet.instance.GetServerPeer()?.m_uid == owner ? OwnerBucket.Server : OwnerBucket.Other;
         }
 
         private static string Id(ZNetView? view) =>
@@ -726,12 +659,11 @@ namespace DiagLayer
         private static string Peer(long owner)
         {
             string id = owner.ToString(CultureInfo.InvariantCulture);
-            ZNet net = ZNet.instance;
-            if (net == null || !net.IsServer())
+            if (!ZNet.instance.IsServer())
                 return id;
 
-            ZNetPeer? peer = net.GetPeer(owner);
-            return id + (peer == null ? " (not connected)" : " (" + peer.m_playerName + ")");
+            ZNetPeer? peer = ZNet.instance.GetPeer(owner);
+            return id + (peer == null ? " (not connected)" : " (" + ReportUpload.NameOf(peer) + ")");
         }
 
         private static string Zone(Vector3 point)
@@ -746,9 +678,9 @@ namespace DiagLayer
 
         private static string Signed(float value) => value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture);
 
-        internal static string Text(Vector3 value) =>
-            "(" + Number(value.x) + ", " + Number(value.y) + ", " + Number(value.z) + ")";
+        internal static string Text(Vector3 value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 
+        // The synced prefab lines print owners in this order
         private enum OwnerBucket
         {
             Self,
@@ -760,10 +692,7 @@ namespace DiagLayer
         private sealed class SyncedCounts
         {
             internal int Count;
-            internal int Self;
-            internal int Server;
-            internal int Other;
-            internal int None;
+            internal readonly int[] Owners = new int[Enum.GetNames(typeof(OwnerBucket)).Length];
             internal int Bodies;
             internal int Sleeping;
             internal int Floating;

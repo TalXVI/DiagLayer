@@ -41,7 +41,7 @@ namespace DiagLayer
 
         internal static void InventoryChanged(Inventory inventory)
         {
-            if (watched != null && ReferenceEquals(inventory, watched))
+            if (ReferenceEquals(inventory, watched))
             {
                 changed = Time.unscaledTime;
             }
@@ -78,43 +78,25 @@ namespace DiagLayer
                 }
             }
 
-            var carried = new HashSet<string>(
-                player
-                    .GetInventory()
-                    .GetAllItems()
-                    .Where(item => item?.m_shared != null)
-                    .Select(item => item.m_shared.m_name),
-                StringComparer.Ordinal
-            );
-
+            HashSet<string> carried = Names(player.GetInventory());
             burst.Beyond = new Dictionary<string, (ZDOID, float)>(StringComparer.Ordinal);
 
-            foreach ((Container Chest, float Distance) entry in outside)
-                TrackOutside(entry, carried);
-
-            return joined.ToArray();
-        }
-
-        private static void TrackOutside((Container Chest, float Distance) entry, HashSet<string> carried)
-        {
-            if (burst == null || ContainerTracker.IdOf(entry.Chest) is not ZDOID id)
-                return;
-
-            foreach (ItemDrop.ItemData item in entry.Chest.GetInventory().GetAllItems())
+            foreach ((Container chest, float distance) in outside)
             {
-                if (item?.m_shared == null)
+                if (ContainerTracker.IdOf(chest) is not ZDOID id)
                     continue;
 
-                bool beyond =
-                    carried.Contains(item.m_shared.m_name)
-                    && (
-                        !burst.Beyond.TryGetValue(item.m_shared.m_name, out (ZDOID Chest, float Distance) nearest)
-                        || entry.Distance < nearest.Distance
-                    );
-
-                if (beyond)
-                    burst.Beyond[item.m_shared.m_name] = (id, entry.Distance);
+                foreach (string item in Names(chest.GetInventory()).Where(carried.Contains))
+                {
+                    if (
+                        !burst.Beyond.TryGetValue(item, out (ZDOID, float Distance) nearest)
+                        || distance < nearest.Distance
+                    )
+                        burst.Beyond[item] = (id, distance);
+                }
             }
+
+            return joined.ToArray();
         }
 
         // Reset baseline after the op since it already logged its own delta
@@ -150,16 +132,18 @@ namespace DiagLayer
             if (quiet < BurstQuiet)
                 return;
 
+            // A chest you own and have open won't reload until you close it, what's in memory is already the real thing
             bool pending = burst.Chests.Values.Any(entry =>
                 ContainerTracker.LiveZdo(entry.Chest) is ZDO zdo
                 && ContainerTracker.LoadedRevision(entry.Chest) != zdo.DataRevision
+                && !(zdo.IsOwner() && entry.Chest.IsInUse())
             );
 
             if (pending && quiet < BurstLimit)
                 return;
 
             Flush();
-            Settle(player, pending);
+            Settle(player, burst, pending);
         }
 
         private static void Watch(Inventory inventory)
@@ -224,11 +208,8 @@ namespace DiagLayer
             }
         }
 
-        private static void Settle(Player player, bool pending)
+        private static void Settle(Player player, Burst settled, bool pending)
         {
-            if (burst is not { } settled)
-                return;
-
             burst = null;
             Dictionary<string, int> playerDelta = ChestDiagnostics.Delta(settled.Player, Counts(player.GetInventory()));
             var net = new Dictionary<string, int>(playerDelta, StringComparer.Ordinal);
@@ -244,15 +225,7 @@ namespace DiagLayer
 
             bool verified = unloaded.Count == 0 && !pending;
 
-            var kept = new HashSet<string>(
-                player
-                    .GetInventory()
-                    .GetAllItems()
-                    .Where(item => item?.m_shared != null)
-                    .Select(item => item.m_shared.m_name),
-                StringComparer.Ordinal
-            );
-
+            HashSet<string> kept = Names(player.GetInventory());
             string[] beyond = settled
                 .Beyond.Where(entry => kept.Contains(entry.Key))
                 .OrderBy(entry => entry.Key, StringComparer.Ordinal)
@@ -302,12 +275,10 @@ namespace DiagLayer
         private static Dictionary<string, int> Counts(Inventory inventory) =>
             ChestDiagnostics.Counts(new[] { inventory });
 
-        internal static void Reset()
-        {
-            burst = null;
-            watched = null;
-            baseline = new Dictionary<string, int>(StringComparer.Ordinal);
-            changed = -1;
-        }
+        private static HashSet<string> Names(Inventory inventory) =>
+            new HashSet<string>(
+                inventory.GetAllItems().Where(item => item?.m_shared != null).Select(item => item.m_shared.m_name),
+                StringComparer.Ordinal
+            );
     }
 }

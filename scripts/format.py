@@ -4,7 +4,7 @@ import argparse
 import shutil
 import subprocess
 
-from tooling import ROOT, child_environment, installation_paths, reference_assemblies
+from tooling import ROOT, child_environment, installation_paths
 
 PROJECTS = [
     "src/DiagLayer/DiagLayer.csproj",
@@ -47,8 +47,6 @@ def main():
 
     profile, game = installation_paths()
     environment = child_environment(profile, game)
-    # dotnet format refuses -p: for no good reason, so cram TargetFrameworkRootPath into the env instead
-    environment["TargetFrameworkRootPath"] = reference_assemblies()
 
     subprocess.run(
         [dotnet, "tool", "restore"],
@@ -57,22 +55,19 @@ def main():
         check=True,
     )
 
-    for project in PROJECTS:
-        subprocess.run(
-            [dotnet, "restore", project, "--ignore-failed-sources", "--nologo", "-p:NuGetAudit=false"],
-            cwd=ROOT,
-            env=environment,
-            check=True,
-        )
+    subprocess.run(
+        [dotnet, "restore", PROJECTS[-1], "--ignore-failed-sources", "--nologo", "-p:NuGetAudit=false"],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+    )
 
     # Run CSharpier last since dotnet format changes declarations/initializers
     for project in PROJECTS:
         format_style(dotnet, project, args.write, environment)
 
-    if args.write:
-        subprocess.run([dotnet, "csharpier", "format", *CSHARPIER_TARGETS], cwd=ROOT, env=environment, check=True)
-    else:
-        subprocess.run([dotnet, "csharpier", "check", *CSHARPIER_TARGETS], cwd=ROOT, env=environment, check=True)
+    verb = "format" if args.write else "check"
+    subprocess.run([dotnet, "csharpier", verb, *CSHARPIER_TARGETS], cwd=ROOT, env=environment, check=True)
 
 
 def format_style(dotnet, project, write, environment):

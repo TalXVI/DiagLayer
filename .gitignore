@@ -2,9 +2,6 @@
 **/obj/
 .dotnet-home/
 dist/
-package/BepInEx/
-package/README.md
-package/LICENSE
 *.dll
 *.exe
 *.pdb
@@ -12,7 +9,6 @@ package/LICENSE
 *.log
 *.cfg
 __pycache__/
-*.pyc
 .vs/
 .idea/
 .vscode/

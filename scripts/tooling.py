@@ -60,7 +60,6 @@ def child_environment(profile, game):
         os.environ,
         PROFILE_PATH=str(profile),
         VALHEIM_PATH=str(game),
-        PYTHONDONTWRITEBYTECODE="1",
         DOTNET_CLI_TELEMETRY_OPTOUT="1",
         DOTNET_GENERATE_ASPNET_CERTIFICATE="false",
         DOTNET_ADD_GLOBAL_TOOLS_TO_PATH="false",
@@ -70,19 +69,10 @@ def child_environment(profile, game):
     )
 
 
-def managed_path(game):
-    candidates = [game / name / "Managed" for name in ("valheim_Data", "valheim_server_Data")]
-    existing = [p for p in candidates if (p / "assembly_valheim.dll").is_file()]
-    if len(existing) != 1:
-        raise RuntimeError(f"Expected one client or dedicated-server managed directory under {game}.")
-    return existing[0]
-
-
-def reference_assemblies():
-    package_cache = Path(os.environ.get("NUGET_PACKAGES", Path.home() / ".nuget/packages"))
-    default = package_cache / "microsoft.netframework.referenceassemblies.net48/1.0.3/build"
-    root = configured_directory("DIAGLAYER_REFERENCE_ASSEMBLIES_PATH", default)
-
-    if not (root / ".NETFramework/v4.8/mscorlib.dll").is_file():
-        raise FileNotFoundError(f"Missing .NET Framework 4.8 reference assemblies under {root}")
-    return str(root) + os.sep
+def managed_path(game, mode):
+    # The client and the dedicated server ship different assemblies, so never run one role against the other's
+    data = "valheim_server_Data" if mode == "server" else "valheim_Data"
+    managed = game / data / "Managed"
+    if not (managed / "assembly_valheim.dll").is_file():
+        raise FileNotFoundError(f"The {mode} suite needs {data}/Managed/assembly_valheim.dll under {game}.")
+    return managed
