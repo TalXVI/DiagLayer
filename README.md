@@ -53,4 +53,4 @@ The server saves reports in the `submissions` folder inside `Directory` (by defa
 
 ## Report a problem
 
-To report a bug in DiagLayer, open an issue at <https://github.com/TalXVI/DiagLayer/issues>.
+To report a bug in DiagLayer, open an issue at <https://github.com/Txlents/DiagLayer/issues>.

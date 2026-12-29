@@ -19,7 +19,7 @@ TEAM = "Talent"
 COMMUNITY = "valheim"
 CATEGORIES = ["mods", "server-side", "client-side", "utility", "deep-north-update"]
 # Thunderstore blocks urllib's default user-agent for whatever dumb reason
-USER_AGENT = "DiagLayer-release (+https://github.com/TalXVI/DiagLayer)"
+USER_AGENT = "DiagLayer-release (+https://github.com/Txlents/DiagLayer)"
 
 
 def request(method, url, token=None, body=None, data=None, headers=None):

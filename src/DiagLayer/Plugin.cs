@@ -3,7 +3,7 @@ using BepInEx;
 
 namespace DiagLayer
 {
-    [BepInPlugin(Guid, "DiagLayer", "0.2.0")]
+    [BepInPlugin(Guid, "DiagLayer", "0.2.1")]
     [BepInDependency(KnownMods.CrossModCompat, BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {

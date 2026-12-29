@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- The links to this mod's GitHub page now use its new address.
+
 ## 0.2.0
 
 - Both the server and your game need this version for a report to reach the server or include the server's side.
